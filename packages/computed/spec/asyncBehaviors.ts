@@ -927,6 +927,44 @@ describe('Deferred', function () {
       clock.tick(1)
       expect(changelist).to.deep.equal(undefined)
     })
+
+    it('Should deliver a pending change to existing subscribers only, when a subscription is added before it fires', function () {
+      // See https://github.com/knockout/knockout/issues/2439
+      const myArray = koObservableArray(['Alpha']).extend({ deferred: true }),
+        changelists1 = new Array(),
+        changelists2 = new Array()
+
+      const sub1 = myArray.subscribe(
+        function (changes) {
+          changelists1.push(changes)
+        },
+        null,
+        'arrayChange'
+      )
+
+      myArray.push('Beta')
+      const sub2 = myArray.subscribe(
+        function (changes) {
+          changelists2.push(changes)
+        },
+        null,
+        'arrayChange'
+      )
+      expect(changelists1).to.deep.equal([[{ status: 'added', value: 'Beta', index: 1 }]])
+      expect(changelists2).to.deep.equal([])
+
+      clock.tick(1)
+      expect(changelists1.length).to.equal(1)
+      expect(changelists2).to.deep.equal([])
+
+      myArray.push('Gamma')
+      clock.tick(1)
+      expect(changelists1[1]).to.deep.equal([{ status: 'added', value: 'Gamma', index: 2 }])
+      expect(changelists2).to.deep.equal([[{ status: 'added', value: 'Gamma', index: 2 }]])
+
+      sub1.dispose()
+      sub2.dispose()
+    })
   })
 
   describe('Computed Observable', function () {

@@ -435,6 +435,99 @@ describe('Observable Array change tracking', function () {
     expect(changelist[changelist.length - 1]).to.deep.equal({ status: 'added', value: 'T', index: 19, moved: 4 })
   })
 
+  it('Should cancel or update change list if observable is updated during change notification', function () {
+    // See https://github.com/knockout/knockout/issues/2439
+    captureCompareArraysCalls(function (callLog) {
+      const myArray = observableArray(new Array()),
+        changelists = new Array()
+
+      myArray.subscribe(function (value) {
+        if (value?.length) {
+          myArray([])
+        }
+      })
+
+      myArray.subscribe(
+        function (changes) {
+          changelists.push(changes)
+        },
+        null,
+        'arrayChange'
+      )
+
+      myArray(['Alpha'])
+      expect(callLog.length).to.equal(1)
+      expect(changelists).to.deep.equal([])
+    })
+  })
+
+  it('Should only report changes that occur after subscribing even if subscribed during change notification', function () {
+    // See https://github.com/knockout/knockout/issues/2439
+    captureCompareArraysCalls(function (callLog) {
+      const myArray = observableArray(new Array()),
+        changelists2 = new Array()
+      let changelists1 = new Array(),
+        sub2
+
+      myArray.subscribe(function (value) {
+        if (!sub2 && value && value.length) {
+          sub2 = myArray.subscribe(
+            function (changes) {
+              changelists2.push(changes)
+            },
+            null,
+            'arrayChange'
+          )
+        }
+      })
+
+      myArray.subscribe(
+        function (changes) {
+          changelists1.push(changes)
+        },
+        null,
+        'arrayChange'
+      )
+
+      myArray(['Alpha'])
+      expect(callLog.length).to.equal(1)
+      expect(changelists1).to.deep.equal([[{ status: 'added', value: 'Alpha', index: 0 }]])
+      expect(changelists2).to.deep.equal([])
+
+      changelists1 = new Array()
+      myArray(['Alpha', 'Beta'])
+      expect(callLog.length).to.equal(2)
+      expect(changelists1).to.deep.equal([[{ status: 'added', value: 'Beta', index: 1 }]])
+      expect(changelists2).to.deep.equal(changelists1)
+      sub2.dispose()
+    })
+  })
+
+  it('Should report the latest value if observable is replaced during change notification', function () {
+    captureCompareArraysCalls(function (callLog) {
+      const myArray = observableArray(new Array()),
+        changelists = new Array()
+
+      myArray.subscribe(function (value) {
+        if (value && value[0] === 'Alpha') {
+          myArray(['Beta'])
+        }
+      })
+
+      myArray.subscribe(
+        function (changes) {
+          changelists.push(changes)
+        },
+        null,
+        'arrayChange'
+      )
+
+      myArray(['Alpha'])
+      expect(callLog.length).to.equal(1)
+      expect(changelists).to.deep.equal([[{ status: 'added', value: 'Beta', index: 0 }]])
+    })
+  })
+
   function testKnownOperation(array, operationName, options) {
     let changeList,
       subscription = array.subscribe(

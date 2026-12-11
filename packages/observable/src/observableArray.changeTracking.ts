@@ -30,6 +30,7 @@ export function trackArrayChanges(target: ObservableArray, options?: CompareArra
   let cachedDiff: any | null = null
   let arrayChangeSubscription
   let pendingNotifications = 0
+  let previousContents: any[] | undefined
   let underlyingNotifySubscribersFunction
   const underlyingBeforeSubscriptionAddFunction = target.beforeSubscriptionAdd
   const underlyingAfterSubscriptionRemoveFunction = target.afterSubscriptionRemove
@@ -59,12 +60,15 @@ export function trackArrayChanges(target: ObservableArray, options?: CompareArra
       }
       arrayChangeSubscription = null
       trackingChanges = false
+      previousContents = undefined
     }
   }
 
   function trackChanges() {
-    // Calling 'trackChanges' multiple times is the same as calling it once
     if (trackingChanges) {
+      // Whenever there's a new subscription and there are pending notifications, make sure all previous
+      // subscriptions are notified of the change so that all subscriptions are in sync.
+      notifyChanges()
       return
     }
 
@@ -81,34 +85,39 @@ export function trackArrayChanges(target: ObservableArray, options?: CompareArra
 
     // Each time the array changes value, capture a clone so that on the next
     // change it's possible to produce a diff
-    let previousContents = new Array().concat(target.peek() === undefined ? [] : target.peek())
+    previousContents = new Array().concat(target.peek() === undefined ? [] : target.peek())
     cachedDiff = null
-    arrayChangeSubscription = target.subscribe(function (currentContents) {
-      let changes
-      // Make a copy of the current contents and ensure it's an array
-      currentContents = new Array().concat(currentContents || [])
+    arrayChangeSubscription = target.subscribe(notifyChanges)
+  }
 
-      // Compute the diff and issue notifications, but only if someone is listening
-      if (target.hasSubscriptionsForEvent(arrayChangeEventName)) {
-        changes = getChanges(previousContents, currentContents)
-      }
+  function notifyChanges() {
+    if (!pendingNotifications) {
+      return
+    }
+    // Diff against the current contents, since a subscriber may have written to the array again
+    // during this notification. Copy them and ensure they're an array.
+    const currentContents = new Array().concat(target.peek() || [])
+    let changes
 
-      // Eliminate references to the old, removed items, so they can be GCed
-      previousContents = currentContents
-      cachedDiff = null
-      pendingNotifications = 0
+    // Compute the diff and issue notifications, but only if someone is listening
+    if (target.hasSubscriptionsForEvent(arrayChangeEventName)) {
+      changes = getChanges(previousContents, currentContents)
+    }
 
-      if (changes && changes.length) {
-        target.notifySubscribers(changes, arrayChangeEventName)
-      }
-    })
+    // Eliminate references to the old, removed items, so they can be GCed
+    previousContents = currentContents
+    cachedDiff = null
+    pendingNotifications = 0
+
+    if (changes && changes.length) {
+      target.notifySubscribers(changes, arrayChangeEventName)
+    }
   }
 
   function getChanges(previousContents, currentContents) {
     // We try to re-use cached diffs.
-    // The scenarios where pendingNotifications > 1 are when using rate-limiting or the Deferred Updates
-    // plugin, which without this check would not be compatible with arrayChange notifications. Normally,
-    // notifications are issued immediately so we wouldn't be queueing up more than one.
+    // pendingNotifications > 1 when using rate-limiting or deferred updates, or when a subscriber writes
+    // to the array during a change notification. The cached diff then covers only the last change.
     if (!cachedDiff || pendingNotifications > 1) {
       cachedDiff = trackArrayChanges.compareArrays(previousContents, currentContents, target.compareArrayOptions)
     }

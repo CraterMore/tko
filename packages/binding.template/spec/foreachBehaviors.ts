@@ -521,6 +521,32 @@ describe('Binding: Foreach', function () {
     expectContainText(testNode.childNodes[0], 'added childfirst childhidden child')
   })
 
+  it('Should not update a binding that was just initialized', function () {
+    // See https://github.com/knockout/knockout/issues/2439
+    testNode.innerHTML =
+      '<div data-bind="if: items().length"><div data-bind="foreach: items"><div data-bind="text: $data"></div></div></div><div data-bind="foreach: items"><b></b></div>'
+
+    const vm = { items: observableArray(new Array<string>()) }
+    applyBindings(vm, testNode)
+    expectContainText(testNode, '')
+
+    vm.items(['item'])
+    expectContainText(testNode, 'item')
+  })
+
+  it('Should not update a binding that was just initialized when another arrayChange subscription was added after binding', function () {
+    testNode.innerHTML =
+      '<div data-bind="if: items().length"><div data-bind="foreach: items"><div data-bind="text: $data"></div></div></div>'
+
+    const vm = { items: observableArray(new Array<string>()) }
+    applyBindings(vm, testNode)
+    const subscription = vm.items.subscribe(function () {}, null, 'arrayChange')
+
+    vm.items.push('item')
+    expectContainText(testNode, 'item')
+    subscription.dispose()
+  })
+
   it('Should not double-unwrap if the internal is iterable', function () {
     // Previously an observable value was doubly-unwrapped: in the foreach handler and then in the template handler.
     // This is now fixed so that the value is unwrapped just in the template handler and only peeked at in the foreach handler.
